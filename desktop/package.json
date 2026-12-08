@@ -1,0 +1,27 @@
+{
+  "name": "vmafintax-desktop",
+  "version": "1.0.0",
+  "description": "VMAFINTAX Native Blackout Desktop Client (Windows)",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron .",
+    "build:ts": "tsc",
+    "build": "electron-builder --win",
+    "build:win": "electron-builder --win"
+  },
+  "keywords": [
+    "lms",
+    "security",
+    "electron",
+    "content-protection"
+  ],
+  "author": "VMAFINTAX LMS",
+  "license": "UNLICENSED",
+  "devDependencies": {
+    "electron": "^29.1.5",
+    "electron-builder": "^24.13.3",
+    "typescript": "^5.3.3",
+    "@types/node": "^20.11.24"
+  }
+}

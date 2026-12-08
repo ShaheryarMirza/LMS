@@ -1,0 +1,27 @@
+{
+  "appId": "com.vmafintax.desktop",
+  "productName": "VMAFINTAX LMS",
+  "directories": {
+    "output": "dist-build"
+  },
+  "files": [
+    "src/**/*",
+    "package.json"
+  ],
+  "win": {
+    "target": [
+      {
+        "target": "nsis",
+        "arch": ["x64"]
+      }
+    ],
+    "signAndEditExecutable": false,
+    "artifactName": "VMAFINTAX-Setup-${version}.${ext}"
+  },
+  "nsis": {
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true
+  }
+}
