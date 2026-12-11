@@ -3,26 +3,53 @@ import path from 'path';
 import fs from 'fs';
 import { prisma } from '../../config/prisma';
 import { env } from '../../config/env';
-import { Role, LiveSessionStatus, VideoStatus } from '@prisma/client';
+import { Role, LiveSessionStatus, VideoStatus, EnrollmentStatus } from '@prisma/client';
 import { AppError } from '../../utils/apiResponse';
 import { checkCourseAccess } from '../../utils/enrollmentCheck';
 import { MediaService } from '../media/media.service';
+import { emailService } from '../notifications/email.service';
 
 export class LiveService {
   private getRoomServiceClient(): RoomServiceClient {
     return new RoomServiceClient(env.LIVEKIT_URL, env.LIVEKIT_API_KEY, env.LIVEKIT_API_SECRET);
   }
 
+  private async getEnrolledStudentsWithEmail(courseId: string) {
+    const now = new Date();
+    const enrollments = await prisma.enrollment.findMany({
+      where: {
+        courseId,
+        status: EnrollmentStatus.ACTIVE,
+        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+      },
+      include: {
+        user: {
+          select: {
+            email: true,
+            fullName: true,
+            studentId: true,
+          },
+        },
+      },
+    });
+    return enrollments.map((e) => e.user);
+  }
+
   /**
-   * Create a new live broadcast session
+   * Create a new live broadcast session (immediate or scheduled)
    * POST /api/v1/live/sessions
    */
   async createSession(
     instructorId: string,
     userRole: Role,
-    data: { courseId: string; title: string }
+    data: {
+      courseId: string;
+      title: string;
+      scheduledAt?: string | Date | null;
+      startImmediately?: boolean;
+    }
   ) {
-    const { courseId, title } = data;
+    const { courseId, title, scheduledAt, startImmediately } = data;
 
     if (!courseId || !title?.trim()) {
       throw new AppError('Course ID and session title are required', 400);
@@ -30,7 +57,7 @@ export class LiveService {
 
     const course = await prisma.course.findUnique({
       where: { id: courseId },
-      select: { id: true, instructorId: true, title: true },
+      select: { id: true, instructorId: true, title: true, courseCode: true },
     });
 
     if (!course) {
@@ -42,17 +69,29 @@ export class LiveService {
       throw new AppError('Forbidden: Only the assigned instructor can start a live class for this course', 403);
     }
 
-    // End any previously LIVE session for this course to prevent orphan rooms
-    await prisma.liveSession.updateMany({
-      where: {
-        courseId,
-        status: LiveSessionStatus.LIVE,
-      },
-      data: {
-        status: LiveSessionStatus.ENDED,
-        endedAt: new Date(),
-      },
-    });
+    const isImmediate = startImmediately === true || !scheduledAt;
+    let parsedScheduledAt: Date | null = null;
+
+    if (!isImmediate && scheduledAt) {
+      parsedScheduledAt = new Date(scheduledAt);
+      if (Number.isNaN(parsedScheduledAt.getTime())) {
+        throw new AppError('Invalid scheduledAt date/time', 400);
+      }
+    }
+
+    if (isImmediate) {
+      // End any previously LIVE session for this course to prevent orphan rooms
+      await prisma.liveSession.updateMany({
+        where: {
+          courseId,
+          status: LiveSessionStatus.LIVE,
+        },
+        data: {
+          status: LiveSessionStatus.ENDED,
+          endedAt: new Date(),
+        },
+      });
+    }
 
     const roomName = `room_${courseId}_${Date.now()}`;
 
@@ -62,6 +101,89 @@ export class LiveService {
         instructorId,
         title: title.trim(),
         roomName,
+        status: isImmediate ? LiveSessionStatus.LIVE : LiveSessionStatus.SCHEDULED,
+        scheduledAt: parsedScheduledAt,
+        startedAt: isImmediate ? new Date() : null,
+      },
+      include: {
+        course: {
+          select: { id: true, title: true, courseCode: true },
+        },
+        instructor: {
+          select: { id: true, fullName: true, email: true },
+        },
+      },
+    });
+
+    // Dispatch Resend notifications asynchronously
+    void this.getEnrolledStudentsWithEmail(courseId)
+      .then((students) => {
+        if (isImmediate) {
+          return emailService.sendLiveClassStartedEmail(students, course, session);
+        }
+        return emailService.sendLiveClassScheduledEmail(students, course, session);
+      })
+      .catch((err) => {
+        console.error('[LiveService] Failed to send live session notification emails:', err);
+      });
+
+    return session;
+  }
+
+  /**
+   * Transition a SCHEDULED live session to LIVE
+   * POST /api/v1/live/sessions/:sessionId/start
+   */
+  async startSession(sessionId: string, userId: string, userRole: Role) {
+    const session = await prisma.liveSession.findUnique({
+      where: { id: sessionId },
+      include: {
+        course: {
+          select: { id: true, instructorId: true, title: true, courseCode: true },
+        },
+        instructor: {
+          select: { id: true, fullName: true, email: true },
+        },
+      },
+    });
+
+    if (!session) {
+      throw new AppError('Live session not found', 404);
+    }
+
+    const isAuthorized =
+      session.instructorId === userId ||
+      session.course.instructorId === userId ||
+      userRole === Role.SUPER_ADMIN;
+
+    if (!isAuthorized) {
+      throw new AppError('Forbidden: Only the instructor or Super Admin can start this live class', 403);
+    }
+
+    if (session.status === LiveSessionStatus.ENDED) {
+      throw new AppError('Cannot start an already ended live session', 400);
+    }
+
+    if (session.status === LiveSessionStatus.LIVE) {
+      return session;
+    }
+
+    // End any other LIVE session for this course
+    await prisma.liveSession.updateMany({
+      where: {
+        courseId: session.courseId,
+        status: LiveSessionStatus.LIVE,
+        id: { not: session.id },
+      },
+      data: {
+        status: LiveSessionStatus.ENDED,
+        endedAt: new Date(),
+      },
+    });
+
+    const startedSession = await prisma.liveSession.update({
+      where: { id: sessionId },
+      data: {
         status: LiveSessionStatus.LIVE,
         startedAt: new Date(),
       },
@@ -75,7 +197,15 @@ export class LiveService {
       },
     });
 
-    return session;
+    void this.getEnrolledStudentsWithEmail(session.courseId)
+      .then((students) =>
+        emailService.sendLiveClassStartedEmail(students, session.course, startedSession)
+      )
+      .catch((err) => {
+        console.error('[LiveService] Failed to send live class started emails:', err);
+      });
+
+    return startedSession;
   }
 
   /**
@@ -357,6 +487,67 @@ export class LiveService {
         instructor: { select: { id: true, fullName: true } },
       },
       orderBy: { startedAt: 'desc' },
+    });
+  }
+
+  /**
+   * Get scheduled live sessions for the current authenticated user
+   * GET /api/v1/live/sessions/scheduled
+   */
+  async getScheduledSessionsForUser(userId: string, role: Role) {
+    if (role === Role.ADMIN) {
+      return [];
+    }
+
+    if (role === Role.SUPER_ADMIN) {
+      return prisma.liveSession.findMany({
+        where: { status: LiveSessionStatus.SCHEDULED },
+        include: {
+          course: { select: { id: true, title: true, courseCode: true } },
+          instructor: { select: { id: true, fullName: true } },
+        },
+        orderBy: { scheduledAt: 'asc' },
+      });
+    }
+
+    if (role === Role.INSTRUCTOR) {
+      return prisma.liveSession.findMany({
+        where: {
+          status: LiveSessionStatus.SCHEDULED,
+          course: { instructorId: userId },
+        },
+        include: {
+          course: { select: { id: true, title: true, courseCode: true } },
+          instructor: { select: { id: true, fullName: true } },
+        },
+        orderBy: { scheduledAt: 'asc' },
+      });
+    }
+
+    const enrollments = await prisma.enrollment.findMany({
+      where: {
+        userId,
+        status: EnrollmentStatus.ACTIVE,
+      },
+      select: { courseId: true },
+    });
+
+    const enrolledCourseIds = enrollments.map((e) => e.courseId);
+
+    if (enrolledCourseIds.length === 0) {
+      return [];
+    }
+
+    return prisma.liveSession.findMany({
+      where: {
+        status: LiveSessionStatus.SCHEDULED,
+        courseId: { in: enrolledCourseIds },
+      },
+      include: {
+        course: { select: { id: true, title: true, courseCode: true } },
+        instructor: { select: { id: true, fullName: true } },
+      },
+      orderBy: { scheduledAt: 'asc' },
     });
   }
 

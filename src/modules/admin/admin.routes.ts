@@ -5,6 +5,7 @@ import { authenticate, requireRole } from '../../middlewares/authMiddleware';
 import { validateRequest } from '../../middlewares/validateRequest';
 import {
   createStudentSchema,
+  updateUserSchema,
   createInstructorSchema,
   createAdminSchema,
   adminEnrollCourseSchema,
@@ -37,6 +38,12 @@ router.get(
   '/users',
   requireRole([Role.ADMIN, Role.SUPER_ADMIN]),
   adminController.getUsers
+);
+router.patch(
+  '/users/:id',
+  requireRole([Role.ADMIN, Role.SUPER_ADMIN]),
+  validateRequest(updateUserSchema),
+  adminController.updateUser
 );
 
 // Admin Device Governance (Allowed for ADMIN & SUPER_ADMIN)

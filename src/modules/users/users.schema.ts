@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 export const updateProfileSchema = z.object({
   body: z.object({
+    email: z.string().email('Invalid email address format').optional().or(z.literal('')),
     address: z.string().optional(),
     phoneNumber: z.string().optional(),
     bio: z.string().optional(),

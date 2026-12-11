@@ -61,6 +61,7 @@ interface ActiveLiveSession {
   courseId: string;
   title: string;
   status: string;
+  scheduledAt?: string | null;
   startedAt?: string | null;
   course: {
     id: string;
@@ -80,6 +81,7 @@ export const StudentDashboard: React.FC = () => {
   const [courses, setCourses] = useState<EnrolledCourse[]>([]);
   const [stats, setStats] = useState<StudentStats | null>(null);
   const [activeSessions, setActiveSessions] = useState<ActiveLiveSession[]>([]);
+  const [scheduledSessions, setScheduledSessions] = useState<ActiveLiveSession[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -88,9 +90,15 @@ export const StudentDashboard: React.FC = () => {
 
     const fetchLiveSessions = async () => {
       try {
-        const liveRes = await api.get('/live/sessions/active');
-        if (isMounted && liveRes.data?.data) {
-          setActiveSessions(liveRes.data.data);
+        const [liveRes, scheduledRes] = await Promise.allSettled([
+          api.get('/live/sessions/active'),
+          api.get('/live/sessions/scheduled'),
+        ]);
+        if (isMounted && liveRes.status === 'fulfilled' && liveRes.value.data?.data) {
+          setActiveSessions(liveRes.value.data.data);
+        }
+        if (isMounted && scheduledRes.status === 'fulfilled' && scheduledRes.value.data?.data) {
+          setScheduledSessions(scheduledRes.value.data.data);
         }
       } catch (e) {
         // Silent fail for polling
@@ -101,10 +109,11 @@ export const StudentDashboard: React.FC = () => {
       setLoading(true);
       setErrorMsg(null);
       try {
-        const [coursesRes, statsRes, liveRes] = await Promise.allSettled([
+        const [coursesRes, statsRes, liveRes, scheduledRes] = await Promise.allSettled([
           api.get('/student/courses'),
           api.get('/student/stats'),
           api.get('/live/sessions/active'),
+          api.get('/live/sessions/scheduled'),
         ]);
 
         if (coursesRes.status === 'fulfilled' && isMounted) {
@@ -117,6 +126,10 @@ export const StudentDashboard: React.FC = () => {
 
         if (liveRes.status === 'fulfilled' && isMounted) {
           setActiveSessions(liveRes.value.data?.data || []);
+        }
+
+        if (scheduledRes.status === 'fulfilled' && isMounted) {
+          setScheduledSessions(scheduledRes.value.data?.data || []);
         }
       } catch (err: any) {
         if (isMounted) {
@@ -131,12 +144,21 @@ export const StudentDashboard: React.FC = () => {
 
     loadDashboardData();
 
-    // Poll for active live sessions every 10 seconds
+    // Poll for active & scheduled live sessions every 10 seconds
     const pollInterval = setInterval(fetchLiveSessions, 10000);
+
+    // Also refresh immediately on browser navigation (popstate) or window focus
+    const handleLocationOrFocus = () => {
+      void fetchLiveSessions();
+    };
+    window.addEventListener('popstate', handleLocationOrFocus);
+    window.addEventListener('focus', handleLocationOrFocus);
 
     return () => {
       isMounted = false;
       clearInterval(pollInterval);
+      window.removeEventListener('popstate', handleLocationOrFocus);
+      window.removeEventListener('focus', handleLocationOrFocus);
     };
   }, []);
 
@@ -221,6 +243,55 @@ export const StudentDashboard: React.FC = () => {
                 </a>
               </div>
             ))}
+          </div>
+        )}
+
+        {/* UPCOMING SCHEDULED LIVE CLASSES NOTICE */}
+        {scheduledSessions.length > 0 && (
+          <div className="bg-white rounded-3xl border border-indigo-200 shadow-xs p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-600 flex items-center justify-center">
+                  <Calendar className="w-4 h-4" />
+                </div>
+                <div>
+                  <h2 className="text-sm font-black text-slate-900">Upcoming Live Classes</h2>
+                  <p className="text-[11px] text-slate-500">
+                    Scheduled sessions for your enrolled courses
+                  </p>
+                </div>
+              </div>
+              <span className="px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-bold">
+                {scheduledSessions.length} Upcoming
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {scheduledSessions.map((session) => (
+                <div
+                  key={session.id}
+                  className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-1"
+                >
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-600 block truncate">
+                    {session.course.title}
+                  </span>
+                  <h3 className="text-xs font-extrabold text-slate-900 truncate">
+                    {session.title}
+                  </h3>
+                  <p className="text-[11px] text-slate-600 flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    <span>
+                      {session.scheduledAt
+                        ? new Date(session.scheduledAt).toLocaleString(undefined, {
+                            dateStyle: 'medium',
+                            timeStyle: 'short',
+                          })
+                        : 'Scheduled'}
+                    </span>
+                  </p>
+                </div>
+              ))}
+            </div>
           </div>
         )}
 

@@ -8,8 +8,18 @@ export const createStudentSchema = z.object({
       .string()
       .min(1, 'Student ID is required')
       .regex(/^[A-Za-z0-9_-]+$/, 'Student ID must be alphanumeric (may include hyphens or underscores)'),
+    email: z.string().email('Invalid email address format').optional().or(z.literal('')),
     phoneNumber: z.string().min(1, 'Phone number is required'),
     password: z.string().min(6, 'Password must be at least 6 characters long'),
+    address: z.string().optional(),
+  }),
+});
+
+export const updateUserSchema = z.object({
+  body: z.object({
+    fullName: z.string().min(2, 'Full name must be at least 2 characters long').optional(),
+    email: z.string().email('Invalid email address format').optional().or(z.literal('')),
+    phoneNumber: z.string().optional(),
     address: z.string().optional(),
   }),
 });
@@ -103,6 +113,7 @@ export const testZoomIntegrationSchema = z.object({
 });
 
 export type CreateStudentInput = z.infer<typeof createStudentSchema>['body'];
+export type UpdateUserInput = z.infer<typeof updateUserSchema>['body'];
 export type CreateInstructorInput = z.infer<typeof createInstructorSchema>['body'];
 export type CreateAdminInput = z.infer<typeof createAdminSchema>['body'];
 export type AdminEnrollCourseInput = z.infer<typeof adminEnrollCourseSchema>['body'];

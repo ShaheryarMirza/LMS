@@ -13,6 +13,16 @@ export class AdminController {
     }
   }
 
+  async updateUser(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { id } = req.params;
+      const updated = await adminService.updateUser(id, req.body);
+      return successResponse(res, updated, 'User updated successfully', 200);
+    } catch (error) {
+      next(error);
+    }
+  }
+
   async createInstructor(req: Request, res: Response, next: NextFunction) {
     try {
       const instructor = await adminService.createInstructor(req.body);

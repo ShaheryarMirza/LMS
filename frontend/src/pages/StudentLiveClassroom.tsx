@@ -173,11 +173,7 @@ export const StudentLiveClassroom: React.FC<StudentLiveClassroomProps> = ({
   };
 
   const handleLeaveClass = () => {
-    if (session?.courseId) {
-      window.location.href = `/student/courses/${session.courseId}`;
-    } else {
-      window.location.href = '/student/dashboard';
-    }
+    window.location.href = '/student/dashboard';
   };
 
   if (loading) {

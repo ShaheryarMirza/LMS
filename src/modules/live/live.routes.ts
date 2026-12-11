@@ -20,6 +20,13 @@ router.get(
   liveController.getActiveSessions
 );
 
+// 2b. Query scheduled live sessions for authenticated user
+router.get(
+  '/sessions/scheduled',
+  authenticate,
+  liveController.getScheduledSessions
+);
+
 // 3. Query active live session for a specific course
 router.get(
   '/courses/:courseId/active',
@@ -32,6 +39,14 @@ router.get(
   '/sessions/:sessionId',
   authenticate,
   liveController.getSession
+);
+
+// 4b. Start a scheduled live session (Instructor / Super Admin)
+router.post(
+  '/sessions/:sessionId/start',
+  authenticate,
+  requireRole([Role.INSTRUCTOR, Role.SUPER_ADMIN]),
+  liveController.startSession
 );
 
 // 5. Join LiveKit room: generate student / instructor AccessToken

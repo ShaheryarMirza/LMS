@@ -11,7 +11,7 @@ export class LiveController {
   async createSession(req: Request, res: Response, next: NextFunction) {
     try {
       const user = req.user!;
-      const { courseId, title } = req.body;
+      const { courseId, title, scheduledAt, startImmediately } = req.body;
 
       if (!courseId || !title) {
         throw new AppError('courseId and title are required', 400);
@@ -20,9 +20,39 @@ export class LiveController {
       const session = await liveService.createSession(user.id || user.userId, user.role, {
         courseId,
         title,
+        scheduledAt,
+        startImmediately,
       });
 
-      return successResponse(res, session, 'Live session created successfully', 201);
+      return successResponse(
+        res,
+        session,
+        session.status === 'SCHEDULED'
+          ? 'Live session scheduled successfully'
+          : 'Live session created successfully',
+        201
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * POST /api/v1/live/sessions/:sessionId/start
+   * Instructor / Super Admin starts a scheduled live class
+   */
+  async startSession(req: Request, res: Response, next: NextFunction) {
+    try {
+      const user = req.user!;
+      const { sessionId } = req.params;
+
+      const session = await liveService.startSession(
+        sessionId,
+        user.id || user.userId,
+        user.role
+      );
+
+      return successResponse(res, session, 'Live session started successfully', 200);
     } catch (error) {
       next(error);
     }
@@ -101,6 +131,23 @@ export class LiveController {
         user.role
       );
       return successResponse(res, activeSessions, 'Active live sessions fetched', 200);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * GET /api/v1/live/sessions/scheduled
+   * Fetch scheduled sessions for current user (student/instructor)
+   */
+  async getScheduledSessions(req: Request, res: Response, next: NextFunction) {
+    try {
+      const user = req.user!;
+      const scheduledSessions = await liveService.getScheduledSessionsForUser(
+        user.id || user.userId,
+        user.role
+      );
+      return successResponse(res, scheduledSessions, 'Scheduled live sessions fetched', 200);
     } catch (error) {
       next(error);
     }

@@ -39,9 +39,29 @@ export class UsersService {
       throw new AppError('User not found', 404);
     }
 
+    let nextEmail: string | null | undefined = undefined;
+    if (input.email !== undefined) {
+      const trimmedEmail = input.email.trim().toLowerCase();
+      if (trimmedEmail) {
+        const existingEmailUser = await prisma.user.findFirst({
+          where: {
+            email: { equals: trimmedEmail, mode: 'insensitive' },
+            id: { not: userId },
+          },
+        });
+        if (existingEmailUser) {
+          throw new AppError('This email address is already in use by another account', 409);
+        }
+        nextEmail = trimmedEmail;
+      } else if (user.role === 'STUDENT') {
+        nextEmail = null;
+      }
+    }
+
     const updated = await prisma.user.update({
       where: { id: userId },
       data: {
+        email: nextEmail,
         address: input.address !== undefined ? input.address.trim() || null : undefined,
         phoneNumber: input.phoneNumber !== undefined ? input.phoneNumber.trim() || null : undefined,
         bio: input.bio !== undefined ? input.bio.trim() || null : undefined,

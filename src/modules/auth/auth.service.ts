@@ -36,6 +36,14 @@ export class AuthService {
       throw new AppError('Invalid credentials', 401);
     }
 
+    // CRITICAL: Students must authenticate strictly via Student ID, never via email
+    if (isEmail && user.role === Role.STUDENT) {
+      throw new AppError(
+        'Students must log in using their Student ID, not an email address.',
+        403
+      );
+    }
+
     // Inspect incoming user-agent for official Windows Desktop Client signature
     const userAgent = (meta?.userAgent || '').toString();
     const isDesktopClient = userAgent.includes('VMAFINTAX-Desktop-Client');

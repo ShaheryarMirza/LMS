@@ -22,6 +22,7 @@ import {
   Shield,
   ShieldCheck,
   Trash2,
+  Pencil,
 } from 'lucide-react';
 
 interface ManagedUser {
@@ -58,11 +59,20 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({ onNotify }) => {
   const [showAddAdminModal, setShowAddAdminModal] = useState(false);
   const [userToResetDevices, setUserToResetDevices] = useState<ManagedUser | null>(null);
   const [adminToDelete, setAdminToDelete] = useState<ManagedUser | null>(null);
+  const [editingStudent, setEditingStudent] = useState<ManagedUser | null>(null);
+  const [editStudentForm, setEditStudentForm] = useState({
+    fullName: '',
+    email: '',
+    phoneNumber: '',
+    address: '',
+  });
+  const [editStudentSubmitting, setEditStudentSubmitting] = useState(false);
 
   // Form states - Add Student
   const [studentForm, setStudentForm] = useState({
     fullName: '',
     studentId: '',
+    email: '',
     phoneNumber: '',
     password: '',
     address: '',
@@ -144,6 +154,7 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({ onNotify }) => {
       await api.post('/admin/users/student', {
         fullName: studentForm.fullName.trim(),
         studentId: studentForm.studentId.trim(),
+        email: studentForm.email.trim() || undefined,
         phoneNumber: studentForm.phoneNumber.trim(),
         password: studentForm.password,
         address: studentForm.address.trim() || undefined,
@@ -156,6 +167,7 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({ onNotify }) => {
       setStudentForm({
         fullName: '',
         studentId: '',
+        email: '',
         phoneNumber: '',
         password: '',
         address: '',
@@ -168,6 +180,45 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({ onNotify }) => {
       });
     } finally {
       setStudentSubmitting(false);
+    }
+  };
+
+  // Open Edit Student Modal
+  const openEditStudentModal = (student: ManagedUser) => {
+    setEditingStudent(student);
+    setEditStudentForm({
+      fullName: student.fullName || '',
+      email: student.email || '',
+      phoneNumber: student.phoneNumber || '',
+      address: student.address || '',
+    });
+  };
+
+  // Update Student
+  const handleUpdateStudent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingStudent) return;
+    setEditStudentSubmitting(true);
+    try {
+      await api.patch(`/admin/users/${editingStudent.id}`, {
+        fullName: editStudentForm.fullName.trim(),
+        email: editStudentForm.email.trim(),
+        phoneNumber: editStudentForm.phoneNumber.trim(),
+        address: editStudentForm.address.trim(),
+      });
+      onNotify?.({
+        type: 'success',
+        text: `Student "${editStudentForm.fullName}" updated successfully!`,
+      });
+      setEditingStudent(null);
+      fetchUsers();
+    } catch (err: any) {
+      onNotify?.({
+        type: 'error',
+        text: err.response?.data?.message || 'Failed to update student details',
+      });
+    } finally {
+      setEditStudentSubmitting(false);
     }
   };
 
@@ -551,26 +602,36 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({ onNotify }) => {
                     </span>
                   </td>
 
-                  {/* Actions (Students: Reset Devices) */}
+                  {/* Actions (Students: Edit & Reset Devices) */}
                   {activeTab === 'STUDENTS' && (
                     <td className="px-6 py-4 text-right">
-                      <button
-                        onClick={() => setUserToResetDevices(u)}
-                        disabled={u.deviceCount === 0}
-                        title={
-                          u.deviceCount === 0
-                            ? 'No devices registered yet'
-                            : 'Reset all registered devices for this student'
-                        }
-                        className={`px-3 py-1.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition-all ${
-                          u.deviceCount > 0
-                            ? 'bg-amber-50 hover:bg-amber-500 hover:text-white text-amber-700 border-amber-200 hover:border-amber-500 shadow-2xs'
-                            : 'bg-slate-50 text-slate-300 border-slate-200 cursor-not-allowed'
-                        }`}
-                      >
-                        <Key className="w-3.5 h-3.5" />
-                        <span>Reset Devices</span>
-                      </button>
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          onClick={() => openEditStudentModal(u)}
+                          title="Edit student details & notification email"
+                          className="px-3 py-1.5 rounded-xl border bg-slate-50 hover:bg-indigo-600 hover:text-white text-slate-700 border-slate-200 hover:border-indigo-600 text-xs font-bold inline-flex items-center gap-1.5 transition-all"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          onClick={() => setUserToResetDevices(u)}
+                          disabled={u.deviceCount === 0}
+                          title={
+                            u.deviceCount === 0
+                              ? 'No devices registered yet'
+                              : 'Reset all registered devices for this student'
+                          }
+                          className={`px-3 py-1.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition-all ${
+                            u.deviceCount > 0
+                              ? 'bg-amber-50 hover:bg-amber-500 hover:text-white text-amber-700 border-amber-200 hover:border-amber-500 shadow-2xs'
+                              : 'bg-slate-50 text-slate-300 border-slate-200 cursor-not-allowed'
+                          }`}
+                        >
+                          <Key className="w-3.5 h-3.5" />
+                          <span>Reset Devices</span>
+                        </button>
+                      </div>
                     </td>
                   )}
 
@@ -663,6 +724,22 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({ onNotify }) => {
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Email Address (Notification Email)
+                </label>
+                <input
+                  type="email"
+                  placeholder="e.g. student@example.com"
+                  value={studentForm.email}
+                  onChange={(e) => setStudentForm({ ...studentForm, email: e.target.value })}
+                  className="w-full text-xs p-3 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                />
+                <p className="text-[10px] text-slate-400 mt-1">
+                  Used for course &amp; live class email notifications. Login remains via Student ID.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
                   Phone Number <span className="text-rose-500">*</span>
                 </label>
                 <input
@@ -715,6 +792,103 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({ onNotify }) => {
                   className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl shadow-md shadow-indigo-600/20 transition-all disabled:opacity-50"
                 >
                   {studentSubmitting ? 'Creating...' : '+ Create Student'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ----------------------------------------------------------------- */}
+      {/* MODAL 1B: EDIT STUDENT                                            */}
+      {/* ----------------------------------------------------------------- */}
+      {editingStudent && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 border border-slate-200 shadow-2xl space-y-5 animate-in fade-in zoom-in-95 duration-150">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-indigo-50 border border-indigo-200 text-indigo-600 flex items-center justify-center">
+                  <Pencil className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-extrabold text-slate-900 text-sm">Edit Student Account</h3>
+                  <p className="text-[11px] text-slate-500 font-mono">
+                    ID: {editingStudent.studentId || 'N/A'}
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setEditingStudent(null)}
+                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleUpdateStudent} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Full Name <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editStudentForm.fullName}
+                  onChange={(e) => setEditStudentForm({ ...editStudentForm, fullName: e.target.value })}
+                  className="w-full text-xs p-3 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Email Address (Notification Email)
+                </label>
+                <input
+                  type="email"
+                  placeholder="e.g. student@example.com"
+                  value={editStudentForm.email}
+                  onChange={(e) => setEditStudentForm({ ...editStudentForm, email: e.target.value })}
+                  className="w-full text-xs p-3 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                />
+                <p className="text-[10px] text-slate-400 mt-1">
+                  Notification Email — Login remains strictly via Student ID.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Phone Number</label>
+                <input
+                  type="tel"
+                  value={editStudentForm.phoneNumber}
+                  onChange={(e) => setEditStudentForm({ ...editStudentForm, phoneNumber: e.target.value })}
+                  className="w-full text-xs p-3 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Address</label>
+                <input
+                  type="text"
+                  value={editStudentForm.address}
+                  onChange={(e) => setEditStudentForm({ ...editStudentForm, address: e.target.value })}
+                  className="w-full text-xs p-3 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setEditingStudent(null)}
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition-all"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={editStudentSubmitting}
+                  className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl shadow-md shadow-indigo-600/20 transition-all disabled:opacity-50"
+                >
+                  {editStudentSubmitting ? 'Saving...' : 'Save Changes'}
                 </button>
               </div>
             </form>

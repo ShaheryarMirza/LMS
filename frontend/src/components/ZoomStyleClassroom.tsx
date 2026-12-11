@@ -1,11 +1,13 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import { Participant, Track, ParticipantEvent } from 'livekit-client';
+import { Participant, Track, ParticipantEvent, ConnectionState } from 'livekit-client';
 import {
   useParticipants,
   useTracks,
   useChat,
   useLocalParticipant,
   useSpeakingParticipants,
+  useConnectionState,
+  useRoomContext,
   VideoTrack,
   useDataChannel,
   isTrackReference,
@@ -33,6 +35,7 @@ import {
   X,
   Send,
   Loader2,
+  AlertCircle,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { useToast } from './common/Toast';
@@ -70,6 +73,9 @@ export const ZoomStyleClassroom: React.FC<ZoomStyleClassroomProps> = ({
   const chatBottomRef = useRef<HTMLDivElement>(null);
 
   // LiveKit Room state & participants
+  const room = useRoomContext();
+  const connectionState = useConnectionState();
+  const isConnected = connectionState === ConnectionState.Connected;
   const participants = useParticipants();
   const speakingParticipants = useSpeakingParticipants();
   const {
@@ -172,7 +178,7 @@ export const ZoomStyleClassroom: React.FC<ZoomStyleClassroomProps> = ({
           [senderId]: Boolean(data.raised),
         }));
       } else if (data.type === 'MUTE_ALL') {
-        if (role === 'STUDENT') {
+        if (role === 'STUDENT' && connectionState === ConnectionState.Connected) {
           localParticipant.setMicrophoneEnabled(false).catch(console.error);
           showToast('The instructor has muted all students.', 'info');
         }
@@ -355,6 +361,10 @@ export const ZoomStyleClassroom: React.FC<ZoomStyleClassroomProps> = ({
 
   // Media toggles
   const handleToggleMic = async () => {
+    if (connectionState !== ConnectionState.Connected) {
+      showToast('Connecting to media server. Please wait before toggling microphone.', 'info');
+      return;
+    }
     try {
       await localParticipant.setMicrophoneEnabled(!isMicrophoneEnabled);
     } catch (err: any) {
@@ -364,6 +374,10 @@ export const ZoomStyleClassroom: React.FC<ZoomStyleClassroomProps> = ({
   };
 
   const handleToggleCamera = async () => {
+    if (connectionState !== ConnectionState.Connected) {
+      showToast('Connecting to media server. Please wait before toggling camera.', 'info');
+      return;
+    }
     try {
       await localParticipant.setCameraEnabled(!isCameraEnabled);
     } catch (err: any) {
@@ -373,6 +387,10 @@ export const ZoomStyleClassroom: React.FC<ZoomStyleClassroomProps> = ({
   };
 
   const handleToggleScreenShare = async () => {
+    if (connectionState !== ConnectionState.Connected) {
+      showToast('Connecting to media server. Please wait before sharing screen.', 'info');
+      return;
+    }
     try {
       await localParticipant.setScreenShareEnabled(!isScreenShareEnabled);
     } catch (err: any) {
@@ -401,17 +419,18 @@ export const ZoomStyleClassroom: React.FC<ZoomStyleClassroomProps> = ({
     }
   };
 
-  // Leave Meeting (Instructor or Student)
+  // Leave Meeting (Instructor or Student - local disconnect only)
   const handleLeaveMeeting = () => {
+    try {
+      void room.disconnect();
+    } catch (err) {
+      console.warn('Room disconnect warning:', err);
+    }
     onLeaveOrEnd();
     if (role === 'INSTRUCTOR') {
       window.location.href = '/instructor/dashboard';
     } else {
-      if (courseId) {
-        window.location.href = `/student/courses/${courseId}`;
-      } else {
-        window.location.href = '/student/dashboard';
-      }
+      window.location.href = '/student/dashboard';
     }
   };
 
@@ -542,6 +561,20 @@ export const ZoomStyleClassroom: React.FC<ZoomStyleClassroomProps> = ({
           </button>
         </div>
       </div>
+
+      {/* LiveKit Connection State Status Banner */}
+      {connectionState === ConnectionState.Connecting && (
+        <div className="bg-amber-950/90 border-b border-amber-500/40 px-4 py-2 flex items-center justify-center gap-2 text-xs font-semibold text-amber-200 z-30 shrink-0">
+          <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-400 shrink-0" />
+          <span>Connecting to LiveKit media server...</span>
+        </div>
+      )}
+      {connectionState === ConnectionState.Disconnected && (
+        <div className="bg-rose-950/90 border-b border-rose-500/40 px-4 py-2 flex items-center justify-center gap-2 text-xs font-semibold text-rose-200 z-30 shrink-0">
+          <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+          <span>Disconnected from media server. Ensure livekit-server is running on port 7880.</span>
+        </div>
+      )}
 
       {/* ===================================================================
           2. TOP HORIZONTAL FILMSTRIP CAROUSEL
@@ -898,8 +931,15 @@ export const ZoomStyleClassroom: React.FC<ZoomStyleClassroomProps> = ({
           <button
             type="button"
             onClick={handleToggleMic}
-            className="flex flex-col items-center justify-center gap-1 px-2.5 sm:px-3 py-1 rounded-lg text-neutral-300 hover:text-white hover:bg-neutral-800 transition-colors min-w-14 sm:min-w-16 cursor-pointer"
-            title={isMicrophoneEnabled ? 'Mute Microphone' : 'Unmute Microphone'}
+            disabled={!isConnected}
+            className="flex flex-col items-center justify-center gap-1 px-2.5 sm:px-3 py-1 rounded-lg text-neutral-300 hover:text-white hover:bg-neutral-800 transition-colors min-w-14 sm:min-w-16 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            title={
+              !isConnected
+                ? 'Waiting for media server connection...'
+                : isMicrophoneEnabled
+                ? 'Mute Microphone'
+                : 'Unmute Microphone'
+            }
           >
             {isMicrophoneEnabled ? (
               <Mic className="w-5 h-5 text-neutral-200" />
@@ -915,8 +955,15 @@ export const ZoomStyleClassroom: React.FC<ZoomStyleClassroomProps> = ({
           <button
             type="button"
             onClick={handleToggleCamera}
-            className="flex flex-col items-center justify-center gap-1 px-2.5 sm:px-3 py-1 rounded-lg text-neutral-300 hover:text-white hover:bg-neutral-800 transition-colors min-w-14 sm:min-w-16 cursor-pointer"
-            title={isCameraEnabled ? 'Stop Video' : 'Start Video'}
+            disabled={!isConnected}
+            className="flex flex-col items-center justify-center gap-1 px-2.5 sm:px-3 py-1 rounded-lg text-neutral-300 hover:text-white hover:bg-neutral-800 transition-colors min-w-14 sm:min-w-16 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            title={
+              !isConnected
+                ? 'Waiting for media server connection...'
+                : isCameraEnabled
+                ? 'Stop Video'
+                : 'Start Video'
+            }
           >
             {isCameraEnabled ? (
               <VideoIcon className="w-5 h-5 text-neutral-200" />
@@ -959,8 +1006,15 @@ export const ZoomStyleClassroom: React.FC<ZoomStyleClassroomProps> = ({
           <button
             type="button"
             onClick={handleToggleScreenShare}
-            className="flex flex-col items-center justify-center gap-1 px-2.5 sm:px-3 py-1 rounded-lg group transition-colors min-w-16 sm:min-w-18 cursor-pointer"
-            title={isScreenShareEnabled ? 'Stop Sharing' : 'Share Screen'}
+            disabled={!isConnected}
+            className="flex flex-col items-center justify-center gap-1 px-2.5 sm:px-3 py-1 rounded-lg group transition-colors min-w-16 sm:min-w-18 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            title={
+              !isConnected
+                ? 'Waiting for media server connection...'
+                : isScreenShareEnabled
+                ? 'Stop Sharing'
+                : 'Share Screen'
+            }
           >
             <div
               className={`p-1 rounded-md transition-colors ${

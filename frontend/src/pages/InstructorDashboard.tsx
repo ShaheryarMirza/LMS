@@ -28,6 +28,7 @@ import {
   ChevronRight,
   ShieldAlert,
   Play,
+  Calendar,
 } from 'lucide-react';
 
 interface Course {
@@ -102,7 +103,11 @@ export const InstructorDashboard: React.FC = () => {
   const [showLiveModal, setShowLiveModal] = useState(false);
   const [selectedCourseForLive, setSelectedCourseForLive] = useState<Course | null>(null);
   const [liveSessionTitle, setLiveSessionTitle] = useState('');
+  const [liveScheduleOption, setLiveScheduleOption] = useState<'NOW' | 'SCHEDULE'>('NOW');
+  const [liveScheduledAt, setLiveScheduledAt] = useState('');
   const [startingLive, setStartingLive] = useState(false);
+  const [scheduledSessions, setScheduledSessions] = useState<any[]>([]);
+  const [startingScheduledId, setStartingScheduledId] = useState<string | null>(null);
 
   // Delete Confirmation State
   const [deleteCourseId, setDeleteCourseId] = useState<string | null>(null);
@@ -116,10 +121,11 @@ export const InstructorDashboard: React.FC = () => {
   const fetchData = async () => {
     setLoading(true);
     try {
-      const [coursesRes, zoomRes, forumRes] = await Promise.allSettled([
+      const [coursesRes, zoomRes, forumRes, scheduledRes] = await Promise.allSettled([
         api.get('/courses'),
         api.get('/integrations/zoom/activity'),
         api.get('/forum/instructor-threads'),
+        api.get('/live/sessions/scheduled'),
       ]);
 
       if (coursesRes.status === 'fulfilled') {
@@ -135,6 +141,10 @@ export const InstructorDashboard: React.FC = () => {
         // Count threads with 0 replies or marked unresolved
         const pending = threads.filter((t: any) => !t.replies || t.replies.length === 0).length;
         setForumPendingCount(pending);
+      }
+
+      if (scheduledRes.status === 'fulfilled') {
+        setScheduledSessions(scheduledRes.value.data?.data || []);
       }
     } catch (err) {
       console.error('Failed to load instructor studio data:', err);
@@ -242,27 +252,69 @@ export const InstructorDashboard: React.FC = () => {
   const handleOpenLiveModal = (course: Course) => {
     setSelectedCourseForLive(course);
     setLiveSessionTitle(`${course.title} - Live Interactive Class`);
+    setLiveScheduleOption('NOW');
+    setLiveScheduledAt('');
     setShowLiveModal(true);
   };
 
-  // Start Live Class
+  // Start or Schedule Live Class
   const handleStartLiveSession = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedCourseForLive || !liveSessionTitle.trim() || startingLive) return;
 
+    if (liveScheduleOption === 'SCHEDULE' && !liveScheduledAt) {
+      showToast('Please select a date and time for the scheduled class', 'error');
+      return;
+    }
+
     setStartingLive(true);
     try {
-      const res = await api.post('/live/sessions', {
+      const payload: {
+        courseId: string;
+        title: string;
+        startImmediately: boolean;
+        scheduledAt?: string;
+      } = {
         courseId: selectedCourseForLive.id,
         title: liveSessionTitle.trim(),
-      });
+        startImmediately: liveScheduleOption === 'NOW',
+      };
+
+      if (liveScheduleOption === 'SCHEDULE') {
+        payload.scheduledAt = new Date(liveScheduledAt).toISOString();
+      }
+
+      const res = await api.post('/live/sessions', payload);
       const session = res.data?.data;
-      showToast('Live session created! Entering broadcast studio...', 'success');
-      window.location.href = `/instructor/live/${session.id}`;
+
+      if (liveScheduleOption === 'SCHEDULE') {
+        showToast('Live class scheduled! Enrolled students have been notified.', 'success');
+        setShowLiveModal(false);
+        setStartingLive(false);
+        fetchData();
+      } else {
+        showToast('Live session created! Entering broadcast studio...', 'success');
+        window.location.href = `/instructor/live/${session.id}`;
+      }
     } catch (err: any) {
-      console.error('Failed to start live session:', err);
-      showToast(err.response?.data?.message || 'Failed to start live class', 'error');
+      console.error('Failed to create live session:', err);
+      showToast(err.response?.data?.message || 'Failed to create live class', 'error');
       setStartingLive(false);
+    }
+  };
+
+  // Start a scheduled live class immediately
+  const handleGoLiveNow = async (sessionId: string) => {
+    if (startingScheduledId) return;
+    setStartingScheduledId(sessionId);
+    try {
+      await api.post(`/live/sessions/${sessionId}/start`);
+      showToast('Live session started! Entering broadcast studio...', 'success');
+      window.location.href = `/instructor/live/${sessionId}`;
+    } catch (err: any) {
+      console.error('Failed to start scheduled session:', err);
+      showToast(err.response?.data?.message || 'Failed to start scheduled class', 'error');
+      setStartingScheduledId(null);
     }
   };
 
@@ -575,6 +627,66 @@ export const InstructorDashboard: React.FC = () => {
                 <span>Create First Course</span>
               </button>
             </div>
+          )}
+
+          {/* UPCOMING SCHEDULED CLASSES */}
+          {scheduledSessions.length > 0 && (
+            <section className="bg-white rounded-3xl border border-indigo-200 shadow-xs p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-600 flex items-center justify-center">
+                    <Calendar className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h2 className="text-sm font-black text-slate-900">Upcoming Scheduled Classes</h2>
+                    <p className="text-[11px] text-slate-500">
+                      1-hour email reminders are dispatched automatically before start time
+                    </p>
+                  </div>
+                </div>
+                <span className="px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-bold">
+                  {scheduledSessions.length} Scheduled
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {scheduledSessions.map((session) => (
+                  <div
+                    key={session.id}
+                    className="p-4 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-4"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-600 block truncate">
+                        {session.course?.title}
+                      </span>
+                      <h3 className="text-xs font-extrabold text-slate-900 truncate">
+                        {session.title}
+                      </h3>
+                      <p className="text-[11px] text-slate-600 flex items-center gap-1.5">
+                        <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <span>
+                          {session.scheduledAt
+                            ? new Date(session.scheduledAt).toLocaleString(undefined, {
+                                dateStyle: 'medium',
+                                timeStyle: 'short',
+                              })
+                            : 'Scheduled'}
+                        </span>
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleGoLiveNow(session.id)}
+                      disabled={startingScheduledId === session.id}
+                      className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-700 hover:to-rose-700 text-white text-xs font-bold shadow-sm transition-all flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+                    >
+                      <Radio className="w-3.5 h-3.5" />
+                      <span>{startingScheduledId === session.id ? 'Starting...' : 'Go Live Now'}</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </section>
           )}
 
           {/* GRID VIEW */}
@@ -1117,6 +1229,53 @@ export const InstructorDashboard: React.FC = () => {
                   />
                 </div>
 
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                    Schedule Option
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setLiveScheduleOption('NOW')}
+                      className={`px-3 py-2.5 rounded-xl border text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+                        liveScheduleOption === 'NOW'
+                          ? 'bg-rose-50 border-rose-500 text-rose-700'
+                          : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      <Radio className="w-3.5 h-3.5" />
+                      <span>Start Live Now</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLiveScheduleOption('SCHEDULE')}
+                      className={`px-3 py-2.5 rounded-xl border text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+                        liveScheduleOption === 'SCHEDULE'
+                          ? 'bg-indigo-50 border-indigo-500 text-indigo-700'
+                          : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      <Calendar className="w-3.5 h-3.5" />
+                      <span>Schedule for Date &amp; Time</span>
+                    </button>
+                  </div>
+                </div>
+
+                {liveScheduleOption === 'SCHEDULE' && (
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                      Scheduled Date &amp; Time *
+                    </label>
+                    <input
+                      type="datetime-local"
+                      required
+                      value={liveScheduledAt}
+                      onChange={(e) => setLiveScheduledAt(e.target.value)}
+                      className="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+                    />
+                  </div>
+                )}
+
                 <div className="p-3 bg-amber-50 rounded-xl border border-amber-200 text-xs text-amber-800 space-y-1">
                   <span className="font-bold flex items-center gap-1.5">
                     <Sparkles className="w-3.5 h-3.5 text-amber-600" />
@@ -1139,11 +1298,28 @@ export const InstructorDashboard: React.FC = () => {
                   </button>
                   <button
                     type="submit"
-                    disabled={startingLive || !liveSessionTitle.trim()}
-                    className="px-5 py-2.5 bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-700 hover:to-rose-700 disabled:opacity-50 text-white font-extrabold text-xs rounded-xl shadow-lg shadow-rose-600/25 transition-all flex items-center gap-2"
+                    disabled={
+                      startingLive ||
+                      !liveSessionTitle.trim() ||
+                      (liveScheduleOption === 'SCHEDULE' && !liveScheduledAt)
+                    }
+                    className={`px-5 py-2.5 disabled:opacity-50 text-white font-extrabold text-xs rounded-xl shadow-lg transition-all flex items-center gap-2 ${
+                      liveScheduleOption === 'SCHEDULE'
+                        ? 'bg-indigo-600 hover:bg-indigo-700 shadow-indigo-600/25'
+                        : 'bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-700 hover:to-rose-700 shadow-rose-600/25'
+                    }`}
                   >
-                    <Radio className="w-4 h-4 text-amber-300 animate-pulse" />
-                    <span>{startingLive ? 'Launching Broadcast Studio...' : 'Launch Live Studio'}</span>
+                    {liveScheduleOption === 'SCHEDULE' ? (
+                      <>
+                        <Calendar className="w-4 h-4" />
+                        <span>{startingLive ? 'Scheduling...' : 'Schedule Live Class'}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Radio className="w-4 h-4 text-amber-300 animate-pulse" />
+                        <span>{startingLive ? 'Launching Broadcast Studio...' : 'Launch Live Studio'}</span>
+                      </>
+                    )}
                   </button>
                 </div>
               </form>

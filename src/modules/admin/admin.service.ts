@@ -5,8 +5,10 @@ import { env } from '../../config/env';
 import { AppError } from '../../utils/apiResponse';
 import { hashPassword } from '../../utils/hashing';
 import { zoomService } from '../integrations/zoom/zoom.service';
+import { emailService } from '../notifications/email.service';
 import {
   CreateStudentInput,
+  UpdateUserInput,
   CreateInstructorInput,
   CreateAdminInput,
   AdminEnrollCourseInput,
@@ -25,6 +27,16 @@ export class AdminService {
       throw new AppError('Student with this studentId already exists', 409);
     }
 
+    const normalizedEmail = input.email?.trim() ? input.email.trim().toLowerCase() : null;
+    if (normalizedEmail) {
+      const existingEmail = await prisma.user.findFirst({
+        where: { email: { equals: normalizedEmail, mode: 'insensitive' } },
+      });
+      if (existingEmail) {
+        throw new AppError('User with this email already exists', 409);
+      }
+    }
+
     const hashedPassword = await hashPassword(input.password);
 
     const student = await prisma.user.create({
@@ -36,7 +48,7 @@ export class AdminService {
         passwordHash: hashedPassword,
         role: Role.STUDENT,
         status: UserStatus.ACTIVE,
-        email: null,
+        email: normalizedEmail,
       },
       select: {
         id: true,
@@ -55,6 +67,61 @@ export class AdminService {
     });
 
     return student;
+  }
+
+  async updateUser(id: string, input: UpdateUserInput) {
+    const user = await prisma.user.findUnique({
+      where: { id },
+    });
+
+    if (!user) {
+      throw new AppError('User not found', 404);
+    }
+
+    let nextEmail: string | null | undefined = undefined;
+    if (input.email !== undefined) {
+      const trimmedEmail = input.email.trim().toLowerCase();
+      if (trimmedEmail) {
+        const existingEmail = await prisma.user.findFirst({
+          where: {
+            email: { equals: trimmedEmail, mode: 'insensitive' },
+            id: { not: id },
+          },
+        });
+        if (existingEmail) {
+          throw new AppError('User with this email already exists', 409);
+        }
+        nextEmail = trimmedEmail;
+      } else if (user.role === Role.STUDENT) {
+        nextEmail = null;
+      }
+    }
+
+    const updated = await prisma.user.update({
+      where: { id },
+      data: {
+        fullName: input.fullName !== undefined ? input.fullName.trim() : undefined,
+        email: nextEmail,
+        phoneNumber: input.phoneNumber !== undefined ? input.phoneNumber.trim() || null : undefined,
+        address: input.address !== undefined ? input.address.trim() || null : undefined,
+      },
+      select: {
+        id: true,
+        studentId: true,
+        email: true,
+        fullName: true,
+        phoneNumber: true,
+        address: true,
+        bio: true,
+        role: true,
+        status: true,
+        isActive: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+
+    return updated;
   }
 
   async createInstructor(input: CreateInstructorInput) {
@@ -409,6 +476,14 @@ export class AdminService {
   async enrollStudentInCourse(courseId: string, input: AdminEnrollCourseInput) {
     const course = await prisma.course.findUnique({
       where: { id: courseId },
+      include: {
+        instructor: {
+          select: {
+            email: true,
+            fullName: true,
+          },
+        },
+      },
     });
 
     if (!course) {
@@ -476,12 +551,25 @@ export class AdminService {
       },
     });
 
+    void Promise.allSettled([
+      emailService.sendStudentEnrollmentEmail(student, course, enrollment),
+      emailService.sendInstructorEnrollmentAlert(course.instructor, student, course),
+    ]);
+
     return enrollment;
   }
 
   async enrollBatchInCourse(courseId: string, input: AdminEnrollBatchInput) {
     const course = await prisma.course.findUnique({
       where: { id: courseId },
+      include: {
+        instructor: {
+          select: {
+            email: true,
+            fullName: true,
+          },
+        },
+      },
     });
 
     if (!course) {
@@ -549,6 +637,13 @@ export class AdminService {
     );
 
     const skipped = identifiers.filter((id) => !foundIdentifiers.has(id));
+
+    void Promise.allSettled(
+      students.flatMap((student) => [
+        emailService.sendStudentEnrollmentEmail(student, course, { expiresAt }),
+        emailService.sendInstructorEnrollmentAlert(course.instructor, student, course),
+      ])
+    );
 
     return {
       courseId: course.id,

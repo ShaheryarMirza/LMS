@@ -43,6 +43,7 @@ export const ProfilePage: React.FC = () => {
 
   // Form states - Personal Details
   const [personalForm, setPersonalForm] = useState({
+    email: '',
     phoneNumber: '',
     address: '',
     bio: '',
@@ -64,6 +65,7 @@ export const ProfilePage: React.FC = () => {
       const data = res.data.data;
       setProfile(data);
       setPersonalForm({
+        email: data.email || '',
         phoneNumber: data.phoneNumber || '',
         address: data.address || '',
         bio: data.bio || '',
@@ -88,10 +90,14 @@ export const ProfilePage: React.FC = () => {
     setPersonalSubmitting(true);
     setBannerMsg(null);
     try {
-      const payload: { phoneNumber?: string; address?: string; bio?: string } = {
+      const payload: { email?: string; phoneNumber?: string; address?: string; bio?: string } = {
         phoneNumber: personalForm.phoneNumber.trim() || undefined,
         address: personalForm.address.trim() || undefined,
       };
+
+      if (profile?.role === 'STUDENT') {
+        payload.email = personalForm.email.trim();
+      }
 
       if (profile?.role === 'INSTRUCTOR') {
         payload.bio = personalForm.bio.trim() || undefined;
@@ -341,6 +347,26 @@ export const ProfilePage: React.FC = () => {
                   />
                 </div>
               </div>
+
+              {/* Student Notification Email */}
+              {profile.role === 'STUDENT' && (
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center gap-1.5">
+                    <Mail className="w-3.5 h-3.5 text-indigo-500" />
+                    <span>Notification Email — Login remains via Student ID</span>
+                  </label>
+                  <input
+                    type="email"
+                    value={personalForm.email}
+                    onChange={(e) => setPersonalForm({ ...personalForm, email: e.target.value })}
+                    placeholder="e.g. student@example.com"
+                    className="w-full text-xs p-3 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 font-medium"
+                  />
+                  <p className="text-[10px] text-slate-400 mt-1">
+                    Used strictly to receive course enrollment, new lesson, and live class email alerts. You will still sign in using your Student ID.
+                  </p>
+                </div>
+              )}
 
               {/* Instructor Bio / Qualifications */}
               {profile.role === 'INSTRUCTOR' && (

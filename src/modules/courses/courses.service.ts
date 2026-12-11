@@ -1,6 +1,7 @@
-import { Role, CourseAccessType, CourseStatus } from '@prisma/client';
+import { Role, CourseAccessType, CourseStatus, EnrollmentStatus } from '@prisma/client';
 import { prisma } from '../../config/prisma';
 import { AppError } from '../../utils/apiResponse';
+import { emailService } from '../notifications/email.service';
 import {
   CreateCourseInput,
   UpdateCourseInput,
@@ -337,12 +338,44 @@ export class CoursesService {
       },
     });
 
+    // Notify active enrolled students with email addresses
+    const now = new Date();
+    void prisma.enrollment
+      .findMany({
+        where: {
+          courseId: targetModule.courseId,
+          status: EnrollmentStatus.ACTIVE,
+          OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+        },
+        include: {
+          user: {
+            select: {
+              email: true,
+              fullName: true,
+              studentId: true,
+            },
+          },
+        },
+      })
+      .then((enrollments) => {
+        const students = enrollments.map((e) => e.user);
+        return emailService.sendNewLessonEmail(students, targetModule.course, lesson);
+      })
+      .catch((err) => {
+        console.error('[CoursesService] Failed to send new lesson emails:', err);
+      });
+
     return lesson;
   }
 
   async enrollStudent(courseId: string, userId: string) {
     const course = await prisma.course.findUnique({
       where: { id: courseId },
+      include: {
+        instructor: {
+          select: { email: true, fullName: true },
+        },
+      },
     });
 
     if (!course) {
@@ -371,7 +404,17 @@ export class CoursesService {
         userId,
         courseId,
       },
+      include: {
+        user: {
+          select: { email: true, fullName: true, studentId: true },
+        },
+      },
     });
+
+    void Promise.allSettled([
+      emailService.sendStudentEnrollmentEmail(enrollment.user, course, enrollment),
+      emailService.sendInstructorEnrollmentAlert(course.instructor, enrollment.user, course),
+    ]);
 
     return enrollment;
   }
@@ -384,6 +427,11 @@ export class CoursesService {
   ) {
     const course = await prisma.course.findUnique({
       where: { id: courseId },
+      include: {
+        instructor: {
+          select: { email: true, fullName: true },
+        },
+      },
     });
 
     if (!course) {
@@ -430,7 +478,17 @@ export class CoursesService {
         courseId,
         expiresAt,
       },
+      include: {
+        user: {
+          select: { email: true, fullName: true, studentId: true },
+        },
+      },
     });
+
+    void Promise.allSettled([
+      emailService.sendStudentEnrollmentEmail(enrollment.user, course, enrollment),
+      emailService.sendInstructorEnrollmentAlert(course.instructor, enrollment.user, course),
+    ]);
 
     return enrollment;
   }
@@ -443,6 +501,11 @@ export class CoursesService {
   ) {
     const course = await prisma.course.findUnique({
       where: { id: courseId },
+      include: {
+        instructor: {
+          select: { email: true, fullName: true },
+        },
+      },
     });
 
     if (!course) {
@@ -484,6 +547,13 @@ export class CoursesService {
     });
 
     const skippedEmails = input.emails.filter((e) => !users.some((u) => u.email === e));
+
+    void Promise.allSettled(
+      users.flatMap((student) => [
+        emailService.sendStudentEnrollmentEmail(student, course, { expiresAt }),
+        emailService.sendInstructorEnrollmentAlert(course.instructor, student, course),
+      ])
+    );
 
     return {
       enrolledCount: results.length,
